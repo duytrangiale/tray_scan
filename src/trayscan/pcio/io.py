@@ -138,9 +138,10 @@ def _load_npz(path: Path, **kwargs) -> PointCloud:
     xyz = data['xyz']  # matches the key _save_npz writes
     intensity = data['intensity'] if 'intensity' in data else None
     ring = data['ring'] if 'ring' in data else None
-    timestamp = data['timestamp'] if 'timestamp' in data else None  
+    timestamp = data['timestamp'] if 'timestamp' in data else None
+    label = data['label'] if 'label' in data else None
 
-    return PointCloud(xyz=xyz, intensity=intensity, ring=ring, timestamp=timestamp)
+    return PointCloud(xyz=xyz, intensity=intensity, ring=ring, timestamp=timestamp, label=label)
 
 
 def save(cloud: PointCloud, path: str | Path) -> None:
@@ -215,6 +216,8 @@ def _save_npz(cloud: PointCloud, path: Path) -> None:
         fields["ring"] = cloud.ring
     if cloud.timestamp is not None:
         fields["timestamp"] = cloud.timestamp
+    if cloud.label is not None:
+        fields["label"] = cloud.label
     np.savez(str(path), **fields)
 
 

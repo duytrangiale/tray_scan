@@ -97,11 +97,12 @@ def fps_downsample(cloud: PointCloud, n_points: int) -> PointCloud:
         new_distances = np.linalg.norm(cloud.xyz - cloud.xyz[furthest_idx], axis=1)
         distances = np.minimum(distances, new_distances)
 
-    return PointCloud(xyz=cloud.xyz[selected_indices], 
-                      intensity=cloud.intensity[selected_indices] if cloud.intensity is not None else None, 
+    return PointCloud(xyz=cloud.xyz[selected_indices],
+                      intensity=cloud.intensity[selected_indices] if cloud.intensity is not None else None,
                       timestamp=cloud.timestamp[selected_indices] if cloud.timestamp is not None else None,
                       ring=cloud.ring[selected_indices] if cloud.ring is not None else None,
-                      label=cloud.label[selected_indices] if cloud.label is not None else None)
+                      label=cloud.label[selected_indices] if cloud.label is not None else None,
+                      normals=cloud.normals[selected_indices] if cloud.normals is not None else None)
 
 
 def remove_statistical_outliers(cloud: PointCloud, k: int = 20, std_ratio: float = 2.0) -> PointCloud:
@@ -138,35 +139,63 @@ def remove_statistical_outliers(cloud: PointCloud, k: int = 20, std_ratio: float
                       intensity=cloud.intensity[keep] if cloud.intensity is not None else None,
                       timestamp=cloud.timestamp[keep] if cloud.timestamp is not None else None,
                       ring=cloud.ring[keep] if cloud.ring is not None else None,
-                      label=cloud.label[keep] if cloud.label is not None else None)
+                      label=cloud.label[keep] if cloud.label is not None else None,
+                      normals=cloud.normals[keep] if cloud.normals is not None else None)
 
 
 def remove_radius_outliers(cloud: PointCloud, radius: float, min_neighbors: int) -> PointCloud:
     # Step 1: build a KD-tree, same as above.
+    kd_tree = cKDTree(cloud.xyz)
+
     # Step 2: for every point, count how many other points fall within
     #   `radius` of it (a radius query, not a k-nearest query).
+    neighbour_counts = kd_tree.query_ball_point(cloud.xyz, radius, return_length=True)
+
     # Step 3: keep only points whose neighbour count is >= min_neighbors.
-    raise NotImplementedError
+    keep = neighbour_counts >= min_neighbors + 1  # +1 to include the point itself
+
+    return PointCloud(xyz=cloud.xyz[keep],
+                      intensity=cloud.intensity[keep] if cloud.intensity is not None else None,
+                      timestamp=cloud.timestamp[keep] if cloud.timestamp is not None else None,
+                      ring=cloud.ring[keep] if cloud.ring is not None else None,
+                      label=cloud.label[keep] if cloud.label is not None else None,
+                      normals=cloud.normals[keep] if cloud.normals is not None else None)
 
 
 def estimate_normals(cloud: PointCloud, k: int = 20, viewpoint: np.ndarray | None = None) -> PointCloud:
     """Attach a (N,3) unit-normal to every point via local PCA."""
     # Step 1: build a KD-tree over cloud.xyz.
+    kd_tree = cKDTree(cloud.xyz)
+
     # Step 2: for every point, gather its k nearest neighbours and
     #   compute their covariance matrix (np.cov, remembering it expects
     #   variables-as-rows by default -- check the `rowvar` argument
     #   against how your neighbourhood array is shaped, this is an easy
     #   place to silently transpose something).
+    normals = np.zeros_like(cloud.xyz)
+    for i, point in enumerate(cloud.xyz):
+        distances, indices = kd_tree.query(point, k=k + 1)  # +1 to include the point itself
+        neighbors = cloud.xyz[indices[1:]]  # exclude the point itself
+        covariance_matrix = np.cov(neighbors.T)  # transpose to get variables-as-rows
+
     # Step 3: eigen-decompose that covariance matrix (np.linalg.eigh --
     #   use eigh not eig, since the covariance matrix is symmetric, and
     #   eigh both exploits that and guarantees real-valued, sorted
     #   output). The eigenvector belonging to the SMALLEST eigenvalue is
     #   your normal direction, per Part 6 above.
+        eigenvalues, eigenvectors = np.linalg.eigh(covariance_matrix)
+        normals[i] = eigenvectors[:, np.argmin(eigenvalues)]
+
     # Step 4: resolve the sign ambiguity -- if a viewpoint was given,
     #   flip the normal so it points toward the viewpoint (check the
     #   dot product between the normal and (viewpoint - point); flip if
     #   negative).
-    raise NotImplementedError
+    if viewpoint is not None:
+        to_viewpoint = viewpoint - cloud.xyz
+        dot_products = np.einsum('ij,ij->i', normals, to_viewpoint)
+        normals[dot_products < 0] *= -1
+
+    return PointCloud(xyz=cloud.xyz, normals=normals)
 
 
 def crop_aabb(cloud: PointCloud, min_bound: np.ndarray, max_bound: np.ndarray) -> PointCloud:
@@ -174,7 +203,13 @@ def crop_aabb(cloud: PointCloud, min_bound: np.ndarray, max_bound: np.ndarray) -
     # A boolean mask built from four comparisons (>=min and <=max, per
     # axis, all ANDed together) is the whole function. Genuinely this
     # simple -- don't overthink it.
-    raise NotImplementedError
+    mask = np.all((cloud.xyz >= min_bound) & (cloud.xyz <= max_bound), axis=1)
+    return PointCloud(xyz=cloud.xyz[mask],
+                      intensity=cloud.intensity[mask] if cloud.intensity is not None else None,
+                      timestamp=cloud.timestamp[mask] if cloud.timestamp is not None else None,
+                      ring=cloud.ring[mask] if cloud.ring is not None else None,
+                      label=cloud.label[mask] if cloud.label is not None else None,
+                      normals=cloud.normals[mask] if cloud.normals is not None else None)
 
 
 def crop_obb(cloud: PointCloud, center: np.ndarray, R: np.ndarray, extent: np.ndarray) -> PointCloud:
@@ -188,4 +223,13 @@ def crop_obb(cloud: PointCloud, center: np.ndarray, R: np.ndarray, extent: np.nd
     # Step 2: in that local frame the box is just an axis-aligned box
     #   centered at the origin -- reuse the same logic as crop_aabb with
     #   min_bound = -extent/2, max_bound = +extent/2.
-    raise NotImplementedError
+    local_points = (cloud.xyz - center) @ R
+    min_bound = -extent / 2
+    max_bound = extent / 2
+    mask = np.all((local_points >= min_bound) & (local_points <= max_bound), axis=1)
+    return PointCloud(xyz=cloud.xyz[mask],
+                      intensity=cloud.intensity[mask] if cloud.intensity is not None else None,
+                      timestamp=cloud.timestamp[mask] if cloud.timestamp is not None else None,
+                      ring=cloud.ring[mask] if cloud.ring is not None else None,
+                      label=cloud.label[mask] if cloud.label is not None else None,
+                      normals=cloud.normals[mask] if cloud.normals is not None else None)

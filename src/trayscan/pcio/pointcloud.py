@@ -20,6 +20,7 @@ class PointCloud:
     ring: np.ndarray | None = None        # (N,) int, which laser beam
     timestamp: np.ndarray | None = None   # (N,) float64, seconds
     label: np.ndarray | None = None       # (N,) int, semantic/class label
+    normals: np.ndarray | None = None     # (N, 3) float32, unit vectors
     frame: str = "unknown"                # name of the coordinate frame
     metadata: dict = field(default_factory=dict)
 
@@ -37,6 +38,15 @@ class PointCloud:
         # the right dtype pays nothing here; anything else gets converted
         # once, and the caller's original array is left untouched either way.
         self.xyz = np.asarray(self.xyz, dtype=np.float32)
+
+        # normals get the same (N, 3) shape check as xyz, not the (N,)
+        # check the scalar fields below get.
+        if self.normals is not None:
+            if self.normals.ndim != 2 or self.normals.shape != (N, 3):
+                raise ValueError(
+                    f"PointCloud.normals must be shape ({N}, 3), got {self.normals.shape}."
+                )
+            self.normals = np.asarray(self.normals, dtype=np.float32)
 
         for attr_name, dtype in [
             ("intensity", np.float32),
